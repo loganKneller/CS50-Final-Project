@@ -1,0 +1,13 @@
+# The venv is created with --system-site-packages, so it reuses the torch and
+# numpy already installed under ~/Library/Python/3.9. Recreate it with:
+#
+#   python3 -m venv --system-site-packages venv
+#   ./venv/bin/pip install -r requirements.txt
+#
+# If torch is ever missing, uncomment these to install it into the venv:
+# torch>=2.0
+# numpy>=1.24
+
+# Added when the web server lands:
+# fastapi
+# uvicorn[standard]

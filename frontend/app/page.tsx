@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Chart } from "./Chart";
-import { useRlSocket } from "./useRlSocket";
+import { fileToBase64, useRlSocket, type Imported } from "./useRlSocket";
 
 // the grid can be resized; this is just where it starts
 const DEFAULT_SIZE = 16;
@@ -20,6 +20,24 @@ const COLORS: Record<Cell, string> = {
 };
 
 const AGENT_COLOR = "#e03131";
+
+// Turn a painted grid into the JSON the Python server expects. Kept outside
+// the component so the import handler below can call it on a grid that isn't
+// in state yet.
+function gridConfig(cells: Cell[], size: number) {
+  const walls: number[][] = [];
+  let start: number[] = [0, 0];
+  let goal: number[] = [size - 1, size - 1];
+
+  for (let i = 0; i < cells.length; i++) {
+    const point = [i % size, Math.floor(i / size)];
+    if (cells[i] === "wall") walls.push(point);
+    else if (cells[i] === "start") start = point;
+    else if (cells[i] === "goal") goal = point;
+  }
+
+  return { width: size, height: size, start, goal, walls };
+}
 
 // this is a basic layout with a start in the top left and the goal in the bottom right
 function makeGrid(n: number): Cell[] {
@@ -51,8 +69,11 @@ export default function Home() {
   const [speed, setSpeed] = useState(10);
 
   // Everything that comes back from Python
-  const { state, agent, stats, history, progress, evaluation, info, error, send } =
-    useRlSocket();
+  const { state, agent, stats, history, progress, evaluation, info, notice, error, send } =
+    useRlSocket(applyImported);
+
+  // The hidden file picker behind the "load agent" button
+  const fileInput = useRef<HTMLInputElement>(null);
 
   // The last grid we told Python about. If the user paints after that, the
   // agent it trained no longer matches what's on screen.
@@ -73,6 +94,25 @@ export default function Home() {
     window.addEventListener("mouseup", stop);
     return () => window.removeEventListener("mouseup", stop);
   }, []);
+
+  // A loaded file carries its maze as well as its weights, so redraw the board
+  // to match. Without this you would be looking at one maze while the agent
+  // solved a different one.
+  function applyImported(loaded: Imported) {
+    const n = loaded.width;
+    const next: Cell[] = new Array(n * n).fill("empty");
+    for (const [x, y] of loaded.walls) next[y * n + x] = "wall";
+    next[loaded.start[1] * n + loaded.start[0]] = "start";
+    next[loaded.goal[1] * n + loaded.goal[0]] = "goal";
+
+    setSize(n);
+    setCells(next);
+    setSteps(suggestedSteps(n));
+
+    // The server is already set up for exactly this grid, so don't flag it as
+    // changed - that would offer to throw away the agent we just loaded.
+    setConfiguredSig(JSON.stringify(gridConfig(next, n)));
+  }
 
   // Mouse pressed down on cell `index`: work out what this drag should do
   function beginStroke(index: number) {
@@ -146,23 +186,7 @@ export default function Home() {
 
   // ---------------------------------------------------------------- backend
 
-  // Turn the painted grid into the JSON the Python server expects
-  function gridConfig() {
-    const walls: number[][] = [];
-    let start: number[] = [0, 0];
-    let goal: number[] = [size - 1, size - 1];
-
-    for (let i = 0; i < cells.length; i++) {
-      const point = [i % size, Math.floor(i / size)];
-      if (cells[i] === "wall") walls.push(point);
-      else if (cells[i] === "start") start = point;
-      else if (cells[i] === "goal") goal = point;
-    }
-
-    return { width: size, height: size, start, goal, walls };
-  }
-
-  const config = gridConfig();
+  const config = gridConfig(cells, size);
   const signature = JSON.stringify(config);
 
   // The grid on screen no longer matches the one the agent learned
@@ -227,6 +251,12 @@ export default function Home() {
       {error && (
         <p className="mt-2 text-sm" style={{ color: "#c92a2a" }}>
           {error}
+        </p>
+      )}
+
+      {notice && !error && (
+        <p className="mt-2 text-sm" style={{ color: "#2f9e44" }}>
+          {notice}
         </p>
       )}
 
@@ -331,6 +361,39 @@ export default function Home() {
         >
           forget training
         </button>
+      </div>
+
+      {/* Saving and loading agents */}
+      <div className="my-4 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => send({ cmd: "export" })}
+          disabled={offline || !configuredSig}
+          className="border px-3 py-1 disabled:opacity-40"
+        >
+          save agent
+        </button>
+        <button
+          onClick={() => fileInput.current?.click()}
+          disabled={offline || busy}
+          className="border px-3 py-1 disabled:opacity-40"
+        >
+          load agent
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".pt"
+          style={{ display: "none" }}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            // Clear it so picking the same file twice still fires onChange
+            e.target.value = "";
+            if (file) send({ cmd: "import", data: await fileToBase64(file) });
+          }}
+        />
+        <span className="text-sm" style={{ color: "#868e96" }}>
+          a saved file holds the maze as well as the weights
+        </span>
       </div>
 
       {/* Progress bar, only while fast-forwarding */}

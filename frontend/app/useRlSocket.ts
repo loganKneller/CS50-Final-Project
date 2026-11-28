@@ -48,7 +48,47 @@ export type Evaluation = {
 
 export type ServerState = "disconnected" | "idle" | "training" | "evaluating";
 
-export function useRlSocket() {
+/** A loaded save file: the maze AND the agent that learned it. */
+export type Imported = Configured & {
+  walls: number[][];
+  steps: number;
+};
+
+/** Hand the browser a file to save, from base64 the server sent us. */
+function downloadBase64(filename: string, encoded: string) {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Read a file the user picked, as base64 we can put inside a JSON message. */
+export async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+
+  // Build the string in chunks. Spreading 600,000 bytes into one
+  // String.fromCharCode call overflows the argument stack and throws.
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/**
+ * @param onImported called when a save file is loaded, so the page can redraw
+ *   the board to the maze that came with it. It's a callback rather than a
+ *   piece of state because reacting to it in an effect would mean setting
+ *   state from an effect, which React 19 rightly complains about.
+ */
+export function useRlSocket(onImported?: (loaded: Imported) => void) {
   const [state, setState] = useState<ServerState>("disconnected");
   // True while training in watch mode, false while fast-forwarding. The speed
   // slider needs to know the difference so it doesn't interrupt a fast run.
@@ -60,8 +100,16 @@ export function useRlSocket() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [info, setInfo] = useState<Configured | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const ws = useRef<WebSocket | null>(null);
+
+  // Keep the newest callback in a ref: the socket is wired up once, so it
+  // would otherwise capture whichever version existed on the first render.
+  const importHandler = useRef(onImported);
+  useEffect(() => {
+    importHandler.current = onImported;
+  }, [onImported]);
 
   useEffect(() => {
     const sock = new WebSocket(SERVER);
@@ -98,6 +146,23 @@ export function useRlSocket() {
           setState(msg.state);
           setWatching(Boolean(msg.watching));
           break;
+        case "model":
+          downloadBase64(msg.filename, msg.data);
+          setNotice(
+            `saved ${msg.filename} (${Math.round(msg.bytes / 1024)} KB)`
+          );
+          break;
+        case "imported":
+          setInfo(msg);
+          setStats(null);
+          setHistory([]);
+          setEvaluation(null);
+          setProgress(null);
+          setAgent(msg.start);
+          setError(null);
+          setNotice(`loaded an agent with ${msg.steps.toLocaleString()} steps of training`);
+          importHandler.current?.(msg);
+          break;
         case "configured":
           // A new maze means a new, untrained agent: clear the old numbers.
           setInfo(msg);
@@ -107,6 +172,7 @@ export function useRlSocket() {
           setProgress(null);
           setAgent(msg.start);
           setError(null);
+          setNotice(null);
           break;
         case "evaluation":
           setEvaluation(msg);
@@ -127,5 +193,17 @@ export function useRlSocket() {
     if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(msg));
   }, []);
 
-  return { state, watching, agent, stats, history, progress, evaluation, info, error, send };
+  return {
+    state,
+    watching,
+    agent,
+    stats,
+    history,
+    progress,
+    evaluation,
+    info,
+    notice,
+    error,
+    send,
+  };
 }
