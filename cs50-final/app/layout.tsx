@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "RL Playground",
-  description: "Train a reinforcement learning agent on a grid world.",
+  description: "Train a reinforcement learning agent on a grid world!",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
