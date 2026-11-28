@@ -65,12 +65,15 @@ class Session:
             raise ValueError("grid must be between 2x2 and {}x{}".format(MAX_GRID, MAX_GRID))
 
         walls: List[Any] = msg.get("walls") or []
+        hunters: List[Any] = msg.get("hunters") or []
         env = GridWorld(
             width=width,
             height=height,
             start=tuple(msg["start"]),
             goal=tuple(msg["goal"]),
             walls=[tuple(c) for c in walls],
+            hunters=[tuple(c) for c in hunters],
+            hunter_chase=float(msg.get("hunterChase", 0.8)),
             shaping=bool(msg.get("shaping", True)),
         )
         agent = DQNAgent(
@@ -87,6 +90,7 @@ class Session:
             "height": height,
             "start": list(env.start),
             "goal": list(env.goal),
+            "hunters": [list(c) for c in env.hunter_start],
             "shortestPath": env.shortest_path_length(),
             "maxStepsPerEpisode": env.max_steps,
         }
@@ -101,6 +105,8 @@ class Session:
             "start": list(env.start),
             "goal": list(env.goal),
             "walls": [list(c) for c in sorted(env.walls)],
+            "hunters": [list(c) for c in env.hunter_start],
+            "hunterChase": env.hunter_chase,
             "shaping": env.shaping,
             "epsilonDecaySteps": self.trainer.agent.eps_decay_steps,
         }
@@ -164,6 +170,7 @@ class Session:
 
         info["type"] = "imported"
         info["walls"] = blob["env"].get("walls", [])
+        info["hunters"] = blob["env"].get("hunters", [])
         info["steps"] = self.trainer.agent.steps
         return info
 
@@ -178,16 +185,22 @@ class Session:
         self.steps_per_sec = steps_per_sec
         self.running = True
 
-    async def stop(self) -> None:
-        """Ask the loop to finish, and wait until it really has."""
+    async def stop(self) -> bool:
+        """Ask the loop to finish and wait until it really has.
+
+        Returns whether anything was actually running. A loop that winds down
+        reports "idle" on its way out, so the caller uses this to avoid
+        announcing it a second time.
+        """
         self.running = False
         task, self.task = self.task, None
         if task is None:
-            return
+            return False
         try:
             await task
         except asyncio.CancelledError:
             pass
+        return True
 
     async def nap(self, seconds: float) -> None:
         """Sleep, but wake up early if someone pressed stop.
@@ -284,16 +297,20 @@ async def run_evaluation(session: Session, send: Sender) -> None:
     result = trainer.evaluate()
 
     try:
+        hunter_path = result.get("hunterPath") or []
         for n, cell in enumerate(result["path"]):
             if not session.running:
                 break
-            await send({
+            frame = {
                 "type": "frame",
                 "agent": cell,
                 "episode": trainer.episode,
                 "stepInEpisode": n,
                 "done": n == len(result["path"]) - 1 and result["success"],
-            })
+            }
+            if n < len(hunter_path) and hunter_path[n]:
+                frame["hunters"] = hunter_path[n]
+            await send(frame)
             await session.nap(1.0 / (session.steps_per_sec or 10))
     except (WebSocketDisconnect, RuntimeError):
         return
@@ -344,7 +361,7 @@ async def websocket_endpoint(sock: WebSocket) -> None:
                 continue
 
             # Any other command cancels whatever is currently running.
-            await session.stop()
+            was_running = await session.stop()
 
             try:
                 if cmd in ("configure", "reset"):
@@ -356,7 +373,10 @@ async def websocket_endpoint(sock: WebSocket) -> None:
                     await send(session.import_model(msg.get("data", "")))
 
                 elif cmd == "stop":
-                    await send({"type": "status", "state": "idle"})
+                    # The loop already said "idle" as it wound down; only
+                    # answer here if there was nothing to stop.
+                    if not was_running:
+                        await send({"type": "status", "state": "idle"})
 
                 elif cmd == "train":
                     if session.trainer is None:

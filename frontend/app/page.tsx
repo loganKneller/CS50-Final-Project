@@ -10,33 +10,37 @@ const MIN_SIZE = 4;
 const MAX_SIZE = 32; // the Python server refuses anything bigger
 
 // these are the 4 things we're allowing to be in a cell.
-type Cell = "empty" | "wall" | "start" | "goal";
+type Cell = "empty" | "wall" | "start" | "goal" | "hunter";
 
 const COLORS: Record<Cell, string> = {
   empty: "#ffffff",
   wall: "#333333",
   start: "#2f9e44",
   goal: "#1971c2",
+  hunter: "#f3d9fa", // where a hunter starts, so you can see it before it moves
 };
 
 const AGENT_COLOR = "#e03131";
+const HUNTER_COLOR = "#862e9c";
 
 // Turn a painted grid into the JSON the Python server expects. Kept outside
 // the component so the import handler below can call it on a grid that isn't
 // in state yet.
 function gridConfig(cells: Cell[], size: number) {
   const walls: number[][] = [];
+  const hunters: number[][] = [];
   let start: number[] = [0, 0];
   let goal: number[] = [size - 1, size - 1];
 
   for (let i = 0; i < cells.length; i++) {
     const point = [i % size, Math.floor(i / size)];
     if (cells[i] === "wall") walls.push(point);
+    else if (cells[i] === "hunter") hunters.push(point);
     else if (cells[i] === "start") start = point;
     else if (cells[i] === "goal") goal = point;
   }
 
-  return { width: size, height: size, start, goal, walls };
+  return { width: size, height: size, start, goal, walls, hunters };
 }
 
 // this is a basic layout with a start in the top left and the goal in the bottom right
@@ -49,8 +53,10 @@ function makeGrid(n: number): Cell[] {
 
 // How many training steps a grid this size is likely to need. Bigger mazes
 // take far longer to learn, so the default scales with the area.
-function suggestedSteps(n: number): number {
-  return Math.max(8000, n * n * 150);
+function suggestedSteps(n: number, hunters = 0): number {
+  // Hunters make the job dramatically harder: the agent has to learn a
+  // different route for every position a hunter might be in.
+  return Math.max(8000, n * n * 150 * (1 + 4 * hunters));
 }
 
 export default function Home() {
@@ -69,7 +75,7 @@ export default function Home() {
   const [speed, setSpeed] = useState(10);
 
   // Everything that comes back from Python
-  const { state, agent, stats, history, progress, evaluation, info, notice, error, send } =
+  const { state, agent, hunters, stats, history, progress, evaluation, info, notice, error, send } =
     useRlSocket(applyImported);
 
   // The hidden file picker behind the "load agent" button
@@ -105,9 +111,11 @@ export default function Home() {
     next[loaded.start[1] * n + loaded.start[0]] = "start";
     next[loaded.goal[1] * n + loaded.goal[0]] = "goal";
 
+    for (const [x, y] of loaded.hunters ?? []) next[y * n + x] = "hunter";
+
     setSize(n);
     setCells(next);
-    setSteps(suggestedSteps(n));
+    setSteps(suggestedSteps(n, (loaded.hunters ?? []).length));
 
     // The server is already set up for exactly this grid, so don't flag it as
     // changed - that would offer to throw away the agent we just loaded.
@@ -121,7 +129,7 @@ export default function Home() {
     // With the wall tool, starting on a wall means this drag erases walls,
     // starting anywhere else means it draws them
     strokeMode.current =
-      tool === "wall" && cells[index] === "wall" ? "empty" : tool;
+      (tool === "wall" || tool === "hunter") && cells[index] === tool ? "empty" : tool;
 
     applyStroke(index);
   }
@@ -142,8 +150,11 @@ export default function Home() {
         if (existing !== -1) next[existing] = "empty";
         next[index] = mode;
       } else {
-        // Walls and the eraser: never paint over the start or the goal
+        // Walls, hunters and the eraser: never paint over the start or goal
         if (next[index] === "start" || next[index] === "goal") return old;
+        // Don't let a dragged wall wipe out hunters by accident - use the
+        // hunter tool or the eraser to remove one
+        if (mode === "wall" && next[index] === "hunter") return old;
         next[index] = mode;
       }
 
@@ -181,7 +192,7 @@ export default function Home() {
     });
 
     setSize(n);
-    setSteps(suggestedSteps(n));
+    setSteps(suggestedSteps(n, cells.filter((c) => c === "hunter").length));
   }
 
   // ---------------------------------------------------------------- backend
@@ -233,6 +244,9 @@ export default function Home() {
   // Shrink the cells as the grid grows so the board stays about the same size
   const cellPx = Math.max(12, Math.min(28, Math.round(450 / size)));
   const agentIndex = agent ? agent[1] * size + agent[0] : -1;
+  // Where the hunters are right now, as grid indices, for O(1) lookup
+  const hunterNow = new Set(hunters.map(([x, y]) => y * size + x));
+  const hunterCount = config.hunters.length;
   const percent = progress && progress.total ? (progress.done / progress.total) * 100 : 0;
 
   const successData = history.map((s) => ({ x: s.episode, y: s.successRate * 100 }));
@@ -262,7 +276,7 @@ export default function Home() {
 
       {/* Tool picker and grid size */}
       <div className="my-4 flex flex-wrap items-center gap-2">
-        {(["wall", "start", "goal", "empty"] as Cell[]).map((t) => (
+        {(["wall", "start", "goal", "hunter", "empty"] as Cell[]).map((t) => (
           <button
             key={t}
             onClick={() => setTool(t)}
@@ -428,18 +442,28 @@ export default function Home() {
                 height: cellPx,
                 padding: 0,
                 background: COLORS[cell],
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
+                position: "relative",
               }}
             >
-              {/* The agent is drawn on top of whatever cell it's standing on,
-                  so it never has to be stored in the grid array itself */}
+              {/* The agent and the hunters are drawn on top of whatever cell
+                  they're standing on, so they never have to be stored in the
+                  grid array itself. They're positioned rather than laid out
+                  so that a capture shows them on the same square. */}
+              {hunterNow.has(index) && (
+                <span
+                  style={{
+                    position: "absolute",
+                    inset: Math.round(cellPx * 0.16),
+                    borderRadius: 2,
+                    background: HUNTER_COLOR,
+                  }}
+                />
+              )}
               {index === agentIndex && (
                 <span
                   style={{
-                    width: Math.round(cellPx * 0.64),
-                    height: Math.round(cellPx * 0.64),
+                    position: "absolute",
+                    inset: Math.round(cellPx * 0.18),
                     borderRadius: "50%",
                     background: AGENT_COLOR,
                   }}
@@ -457,6 +481,14 @@ export default function Home() {
             max={100}
             format={(v) => `${Math.round(v)}%`}
           />
+          {hunterCount > 0 && (
+            <Chart
+              title="How often a hunter catches it"
+              data={history.map((h) => ({ x: h.episode, y: h.captureRate * 100 }))}
+              max={100}
+              format={(v) => `${Math.round(v)}%`}
+            />
+          )}
           <Chart
             title="Steps taken per episode"
             data={lengthData}
@@ -481,8 +513,13 @@ export default function Home() {
         {stats ? (
           <p>
             episode {stats.episode} · {stats.totalSteps} steps · reaching the goal{" "}
-            <b>{Math.round(stats.successRate * 100)}%</b> of the time · average{" "}
-            {stats.avgLength} steps per episode · randomness{" "}
+            <b>{Math.round(stats.successRate * 100)}%</b> of the time ·{" "}
+            {hunterCount > 0 && (
+              <>
+                caught <b>{Math.round(stats.captureRate * 100)}%</b> ·{" "}
+              </>
+            )}
+            average {stats.avgLength} steps per episode · randomness{" "}
             {Math.round(stats.epsilon * 100)}%
           </p>
         ) : (
@@ -498,13 +535,18 @@ export default function Home() {
                 {evaluation.optimal ? ` (best possible: ${evaluation.optimal})` : ""}
               </b>
             ) : (
-              <b>did not reach the goal</b>
+              <b>
+                {evaluation.outcome === "caught"
+                  ? "caught by a hunter"
+                  : "did not reach the goal"}
+              </b>
             )}
           </p>
         )}
 
         <p className="mt-1" style={{ color: "#868e96" }}>
-          walls: {config.walls.length} · painting with: {tool}
+          walls: {config.walls.length} · hunters: {hunterCount} · painting with:{" "}
+          {tool}
         </p>
       </div>
     </main>

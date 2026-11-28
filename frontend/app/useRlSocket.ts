@@ -20,8 +20,11 @@ export type Stats = {
   length: number;
   reward: number;
   successRate: number;
+  captureRate: number;
   avgLength: number;
   avgReward: number;
+  /** "goal", "caught" or "timeout" - `success` alone can't tell a win from a loss */
+  outcome: string;
 };
 
 /** The server's reply to "configure": confirms the maze it built. */
@@ -31,6 +34,7 @@ export type Configured = {
   height: number;
   start: Point;
   goal: Point;
+  hunters: number[][];
   shortestPath: number | null;
   maxStepsPerEpisode: number;
 };
@@ -39,6 +43,8 @@ export type Configured = {
 export type Evaluation = {
   type: "evaluation";
   success: boolean;
+  outcome: string;
+  hunterPath: number[][][];
   steps: number;
   optimal: number | null;
   reward: number;
@@ -94,6 +100,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
   // slider needs to know the difference so it doesn't interrupt a fast run.
   const [watching, setWatching] = useState(false);
   const [agent, setAgent] = useState<Point | null>(null);
+  const [hunters, setHunters] = useState<number[][]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [history, setHistory] = useState<Stats[]>([]);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -128,6 +135,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
       switch (msg.type) {
         case "frame":
           setAgent(msg.agent);
+          if (msg.hunters) setHunters(msg.hunters);
           break;
         case "stats":
           setStats(msg);
@@ -159,6 +167,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
           setEvaluation(null);
           setProgress(null);
           setAgent(msg.start);
+          setHunters(msg.hunters ?? []);
           setError(null);
           setNotice(`loaded an agent with ${msg.steps.toLocaleString()} steps of training`);
           importHandler.current?.(msg);
@@ -171,6 +180,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
           setEvaluation(null);
           setProgress(null);
           setAgent(msg.start);
+          setHunters(msg.hunters ?? []);
           setError(null);
           setNotice(null);
           break;
@@ -197,6 +207,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
     state,
     watching,
     agent,
+    hunters,
     stats,
     history,
     progress,

@@ -21,7 +21,7 @@ here runs from the command line.
 ```
 
 Options: `--size`, `--maze {empty,simple,zigzag}`, `--steps`, `--seed`,
-`--no-shaping`, `--every`.
+`--no-shaping`, `--hunters N`, `--chase 0.8`, `--every`.
 
 ## Results so far
 
@@ -35,6 +35,31 @@ Options: `--size`, `--maze {empty,simple,zigzag}`, `--steps`, `--seed`,
 That last row is the argument for reward shaping: on a maze where the agent has
 to walk away from the goal to get around a wall, random exploration alone never
 stumbles into a reward, so there is nothing to learn from.
+
+### With hunters
+
+Hunters chase the agent along breadth-first distances, so a wall between them
+makes them go around rather than press against it. They move 80% of the time
+toward the agent and 20% at random. All runs below are a 10x10 `simple` maze
+whose shortest path is 18 steps:
+
+| hunters | steps | reaches the goal | caught | greedy run |
+|---|---|---|---|---|
+| 0 | 30k | 100% | - | 18 steps |
+| 1 | 60k | 80% | 20% | 20 steps |
+| 1 | 150k | 92% | 8% | 18 steps |
+| 2 | 150k | 67% | 33% | 20 steps |
+
+Two things worth noticing. Hunters cost roughly five times the training, which
+is why the UI scales its suggested step count by the number of them. And with
+one hunter the agent eventually recovers the optimal 18-step path - it isn't
+avoiding the hunter by going around, it has learned to time its run so the
+hunter can't intercept.
+
+The observation grows a second plane when hunters are present, marking where
+they are. Without that the agent is being asked to dodge something it cannot
+see. A maze with no hunters keeps the original single-plane observation, so
+agents saved before hunters existed still load.
 
 ## Running the server
 

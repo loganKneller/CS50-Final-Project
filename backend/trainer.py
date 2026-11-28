@@ -31,6 +31,7 @@ class Trainer:
 
         # Rolling windows, so the numbers we report aren't pure noise.
         self.recent_success: Deque[float] = deque(maxlen=WINDOW)
+        self.recent_caught: Deque[float] = deque(maxlen=WINDOW)
         self.recent_length: Deque[int] = deque(maxlen=WINDOW)
         self.recent_reward: Deque[float] = deque(maxlen=WINDOW)
 
@@ -64,14 +65,22 @@ class Trainer:
             "episode": self.episode,
             "stepInEpisode": self.ep_len,
         }
+        if self.env.hunter_pos:
+            event["hunters"] = [list(h) for h in self.env.hunter_pos]
 
         if done or truncated:
-            event["stats"] = self._finish_episode(success=done)
+            event["stats"] = self._finish_episode()
 
         return event
 
-    def _finish_episode(self, success: bool) -> Dict[str, Any]:
+    def _finish_episode(self) -> Dict[str, Any]:
+        # Read this before reset() clears it. `done` alone can't tell a win
+        # from a loss any more - being caught ends the episode too.
+        outcome = self.env.outcome
+        success = outcome == "goal"
+
         self.recent_success.append(1.0 if success else 0.0)
+        self.recent_caught.append(1.0 if outcome == "caught" else 0.0)
         self.recent_length.append(self.ep_len)
         self.recent_reward.append(self.ep_reward)
 
@@ -81,9 +90,11 @@ class Trainer:
             "totalSteps": self.total_steps,
             "epsilon": round(self.agent.epsilon, 4),
             "success": success,
+            "outcome": outcome or "timeout",
             "length": self.ep_len,
             "reward": round(self.ep_reward, 3),
             "successRate": round(sum(self.recent_success) / len(self.recent_success), 3),
+            "captureRate": round(sum(self.recent_caught) / len(self.recent_caught), 3),
             "avgLength": round(sum(self.recent_length) / len(self.recent_length), 1),
             "avgReward": round(sum(self.recent_reward) / len(self.recent_reward), 3),
         }
@@ -104,35 +115,42 @@ class Trainer:
         undisturbed - we save and restore the environment's state around it.
         """
         saved_pos, saved_t = self.env.pos, self.env.t
+        saved_hunters = list(self.env.hunter_pos)
+        saved_outcome = self.env.outcome
         limit = max_steps if max_steps is not None else self.env.max_steps
 
         obs = self.env.reset()
         path = [list(self.env.pos)]
+        # One entry per frame, each a list of hunter positions at that moment
+        hunter_path: List[List[List[int]]] = [[list(h) for h in self.env.hunter_pos]]
         actions: List[str] = []
         total = 0.0
-        success = False
 
         for _ in range(limit):
             action = self.agent.act(obs, greedy=True)
             obs, reward, done, truncated = self.env.step(action)
             path.append(list(self.env.pos))
+            hunter_path.append([list(h) for h in self.env.hunter_pos])
             actions.append(ACTION_NAMES[action])
             total += reward
-            if done:
-                success = True
-                break
-            if truncated:
+            if done or truncated:
                 break
 
+        outcome = self.env.outcome or "timeout"
+
         self.env.pos, self.env.t = saved_pos, saved_t
+        self.env.hunter_pos = saved_hunters
+        self.env.outcome = saved_outcome
         self.obs = self.env.observe()
 
         return {
             "type": "evaluation",
-            "success": success,
+            "success": outcome == "goal",
+            "outcome": outcome,
             "steps": len(path) - 1,
             "optimal": self.env.shortest_path_length(),
             "reward": round(total, 3),
             "path": path,
+            "hunterPath": hunter_path,
             "actions": actions,
         }

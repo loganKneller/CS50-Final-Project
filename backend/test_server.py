@@ -160,6 +160,48 @@ async def main():
         print("TEST 6 loaded agent: %d walls restored, solved in %d steps, identical route"
               % (len(got["walls"]), after["steps"]))
 
+    # ---- TEST 7: hunters ---------------------------------------------------
+    HUNT = {"cmd":"configure","width":8,"height":8,"start":[0,0],"goal":[7,7],
+            "walls":[],"hunters":[[7,0],[0,7]],"seed":0,"epsilonDecaySteps":8000}
+    async with websockets.connect(URL, max_size=None) as ws:
+        await ws.send(json.dumps(HUNT))
+        got, _ = await drain_until(ws, lambda m: m["type"]=="configured", 10)
+        assert got["hunters"] == [[7,0],[0,7]], got
+        print("TEST 7 configured with %d hunters" % len(got["hunters"]))
+
+        # a hunter can't be dropped on top of the agent
+        bad = dict(HUNT); bad["hunters"] = [[0,0]]
+        await ws.send(json.dumps(bad))
+        msg, _ = await drain_until(ws, lambda m: m["type"]=="error", 10)
+        print("TEST 7 hunter on the agent: %s" % msg["message"])
+
+        await ws.send(json.dumps(HUNT)); await ws.recv()
+
+        # watch mode must report where the hunters are, or the UI can't draw them
+        await ws.send(json.dumps({"cmd":"train","stepsPerSec":200}))
+        frame, _ = await drain_until(ws, lambda m: m["type"]=="frame", 10)
+        assert "hunters" in frame and len(frame["hunters"]) == 2, frame
+        print("TEST 7 frames carry hunter positions: %s" % frame["hunters"])
+        await ws.send(json.dumps({"cmd":"stop"}))
+        await drain_until(ws, lambda m: m["type"]=="status" and m["state"]=="idle", 10)
+
+        # train enough that captures are being counted
+        await ws.send(json.dumps({"cmd":"train","steps":12000}))
+        _, seen = await drain_until(ws, lambda m: m["type"]=="status" and m["state"]=="idle", 60)
+        last = [m for m in seen if m["type"]=="stats"][-1]
+        assert "captureRate" in last and last["outcome"] in ("goal","caught","timeout")
+        print("TEST 7 after 12k steps: reaches goal %.0f%%, caught %.0f%%"
+              % (last["successRate"]*100, last["captureRate"]*100))
+
+        # and hunters survive a save/load round trip
+        await ws.send(json.dumps({"cmd":"export"}))
+        saved, _ = await drain_until(ws, lambda m: m["type"]=="model", 30)
+    async with websockets.connect(URL, max_size=None) as ws:
+        await ws.send(json.dumps({"cmd":"import","data":saved["data"]}))
+        back, _ = await drain_until(ws, lambda m: m["type"]=="imported", 20)
+        assert back["hunters"] == [[7,0],[0,7]], back["hunters"]
+        print("TEST 7 hunters survived save/load: %s" % back["hunters"])
+
     print("\nall regression tests passed")
 
 asyncio.run(main())
