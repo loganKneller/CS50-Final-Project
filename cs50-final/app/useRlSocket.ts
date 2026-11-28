@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const SERVER = process.env.NEXT_PUBLIC_RL_SERVER ?? "ws://localhost:8000/ws";
 
+// How many episodes of history to keep for the charts. A long watch session
+// would otherwise grow this array without limit.
+const HISTORY_CAP = 2000;
+
 export type Point = [number, number];
 
 /** Sent once per finished episode. This is what the charts will plot later. */
@@ -79,7 +83,13 @@ export function useRlSocket() {
           break;
         case "stats":
           setStats(msg);
-          setHistory((h) => [...h, msg]);
+          setHistory((h) => {
+            if (h.length < HISTORY_CAP) return [...h, msg];
+            // Rather than forgetting the start of the run, halve the
+            // resolution of what we already have. The chart still covers the
+            // whole run, just with fewer points.
+            return [...h.filter((_, i) => i % 2 === 0), msg];
+          });
           break;
         case "progress":
           setProgress({ done: msg.done, total: msg.total });

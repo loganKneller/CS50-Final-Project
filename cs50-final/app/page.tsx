@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Chart } from "./Chart";
 import { useRlSocket } from "./useRlSocket";
 
-// cells per each side of the grid.
-const SIZE = 16;
+// the grid can be resized; this is just where it starts
+const DEFAULT_SIZE = 16;
+const MIN_SIZE = 4;
+const MAX_SIZE = 32; // the Python server refuses anything bigger
 
 // these are the 4 things we're allowing to be in a cell.
 type Cell = "empty" | "wall" | "start" | "goal";
@@ -19,27 +22,37 @@ const COLORS: Record<Cell, string> = {
 const AGENT_COLOR = "#e03131";
 
 // this is a basic layout with a start in the top left and the goal in the bottom right
-function makeGrid(): Cell[] {
-  const cells: Cell[] = new Array(SIZE * SIZE).fill("empty");
+function makeGrid(n: number): Cell[] {
+  const cells: Cell[] = new Array(n * n).fill("empty");
   cells[0] = "start";
-  cells[SIZE * SIZE - 1] = "goal";
+  cells[n * n - 1] = "goal";
   return cells;
 }
 
+// How many training steps a grid this size is likely to need. Bigger mazes
+// take far longer to learn, so the default scales with the area.
+function suggestedSteps(n: number): number {
+  return Math.max(8000, n * n * 150);
+}
+
 export default function Home() {
-  // The grid itself is an array of length SIZE * SIZE
-  // For indexing: Cell (x, y) lives at index y * SIZE + x, since this is a 1d representation of a matrix
-  const [cells, setCells] = useState<Cell[]>(makeGrid);
+  // How many cells on each side
+  const [size, setSize] = useState(DEFAULT_SIZE);
+
+  // The grid itself is an array of length size * size
+  // For indexing: Cell (x, y) lives at index y * size + x, since this is a 1d representation of a matrix
+  const [cells, setCells] = useState<Cell[]>(() => makeGrid(DEFAULT_SIZE));
 
   // Tool that the user is "painting" with
   const [tool, setTool] = useState<Cell>("wall");
 
   // Training controls
-  const [steps, setSteps] = useState(20000);
+  const [steps, setSteps] = useState(suggestedSteps(DEFAULT_SIZE));
   const [speed, setSpeed] = useState(10);
 
   // Everything that comes back from Python
-  const { state, agent, stats, progress, evaluation, info, error, send } = useRlSocket();
+  const { state, agent, stats, history, progress, evaluation, info, error, send } =
+    useRlSocket();
 
   // The last grid we told Python about. If the user paints after that, the
   // agent it trained no longer matches what's on screen.
@@ -98,22 +111,55 @@ export default function Home() {
     });
   }
 
+  // Change the grid size, keeping whatever drawing still fits
+  function resize(n: number) {
+    setCells((old) => {
+      const next: Cell[] = new Array(n * n).fill("empty");
+      const keep = Math.min(n, size);
+
+      for (let y = 0; y < keep; y++) {
+        for (let x = 0; x < keep; x++) {
+          next[y * n + x] = old[y * size + x];
+        }
+      }
+
+      // Shrinking can cut the start or the goal off the board, so put back
+      // whichever went missing - without landing it on top of the other one.
+      if (!next.includes("start")) {
+        next[next.findIndex((c) => c !== "goal")] = "start";
+      }
+      if (!next.includes("goal")) {
+        for (let i = n * n - 1; i >= 0; i--) {
+          if (next[i] !== "start") {
+            next[i] = "goal";
+            break;
+          }
+        }
+      }
+
+      return next;
+    });
+
+    setSize(n);
+    setSteps(suggestedSteps(n));
+  }
+
   // ---------------------------------------------------------------- backend
 
   // Turn the painted grid into the JSON the Python server expects
   function gridConfig() {
     const walls: number[][] = [];
     let start: number[] = [0, 0];
-    let goal: number[] = [SIZE - 1, SIZE - 1];
+    let goal: number[] = [size - 1, size - 1];
 
     for (let i = 0; i < cells.length; i++) {
-      const point = [i % SIZE, Math.floor(i / SIZE)];
+      const point = [i % size, Math.floor(i / size)];
       if (cells[i] === "wall") walls.push(point);
       else if (cells[i] === "start") start = point;
       else if (cells[i] === "goal") goal = point;
     }
 
-    return { width: SIZE, height: SIZE, start, goal, walls };
+    return { width: size, height: size, start, goal, walls };
   }
 
   const config = gridConfig();
@@ -160,8 +206,13 @@ export default function Home() {
     if (busy) send({ cmd: "speed", stepsPerSec: next });
   }
 
-  const agentIndex = agent ? agent[1] * SIZE + agent[0] : -1;
+  // Shrink the cells as the grid grows so the board stays about the same size
+  const cellPx = Math.max(12, Math.min(28, Math.round(450 / size)));
+  const agentIndex = agent ? agent[1] * size + agent[0] : -1;
   const percent = progress && progress.total ? (progress.done / progress.total) * 100 : 0;
+
+  const successData = history.map((s) => ({ x: s.episode, y: s.successRate * 100 }));
+  const lengthData = history.map((s) => ({ x: s.episode, y: s.avgLength }));
 
   return (
     <main className="p-8">
@@ -179,8 +230,8 @@ export default function Home() {
         </p>
       )}
 
-      {/* Tool picker */}
-      <div className="my-4 flex gap-2">
+      {/* Tool picker and grid size */}
+      <div className="my-4 flex flex-wrap items-center gap-2">
         {(["wall", "start", "goal", "empty"] as Cell[]).map((t) => (
           <button
             key={t}
@@ -195,9 +246,24 @@ export default function Home() {
           </button>
         ))}
 
-        <button onClick={() => setCells(makeGrid())} className="border px-3 py-1">
+        <button onClick={() => setCells(makeGrid(size))} className="border px-3 py-1">
           clear grid
         </button>
+
+        <span className="mx-2">|</span>
+
+        <label className="flex items-center gap-2 text-sm">
+          grid size
+          <input
+            type="range"
+            min={MIN_SIZE}
+            max={MAX_SIZE}
+            value={size}
+            disabled={busy}
+            onChange={(e) => resize(Number(e.target.value))}
+          />
+          {size}x{size}
+        </label>
       </div>
 
       {/* Training controls */}
@@ -274,49 +340,71 @@ export default function Home() {
         </div>
       )}
 
-      {/* The grid. Click a cell to paint it, or hold the mouse down and drag */}
-      <div
-        className="inline-grid gap-px select-none"
-        style={{
-          gridTemplateColumns: `repeat(${SIZE}, 28px)`,
-          background: "#cccccc",
-          border: "1px solid #cccccc",
-        }}
-      >
-        {cells.map((cell, index) => (
-          <button
-            key={index}
-            onMouseDown={() => beginStroke(index)}
-            // e.buttons === 1 means the left button is still held down. Without
-            // it the grid keeps painting if the mouse came back up off-screen
-            onMouseEnter={(e) => {
-              if (painting.current && e.buttons === 1) applyStroke(index);
-            }}
-            onDragStart={(e) => e.preventDefault()}
-            style={{
-              width: 28,
-              height: 28,
-              padding: 0,
-              background: COLORS[cell],
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {/* The agent is drawn on top of whatever cell it's standing on,
-                so it never has to be stored in the grid array itself */}
-            {index === agentIndex && (
-              <span
-                style={{
-                  width: 18,
-                  height: 18,
-                  borderRadius: "50%",
-                  background: AGENT_COLOR,
-                }}
-              />
-            )}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-start gap-6">
+        {/* The grid. Click a cell to paint it, or hold the mouse down and drag */}
+        <div
+          className="inline-grid gap-px select-none"
+          style={{
+            gridTemplateColumns: `repeat(${size}, ${cellPx}px)`,
+            background: "#cccccc",
+            border: "1px solid #cccccc",
+          }}
+        >
+          {cells.map((cell, index) => (
+            <button
+              key={index}
+              onMouseDown={() => beginStroke(index)}
+              // e.buttons === 1 means the left button is still held down. Without
+              // it the grid keeps painting if the mouse came back up off-screen
+              onMouseEnter={(e) => {
+                if (painting.current && e.buttons === 1) applyStroke(index);
+              }}
+              onDragStart={(e) => e.preventDefault()}
+              style={{
+                width: cellPx,
+                height: cellPx,
+                padding: 0,
+                background: COLORS[cell],
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {/* The agent is drawn on top of whatever cell it's standing on,
+                  so it never has to be stored in the grid array itself */}
+              {index === agentIndex && (
+                <span
+                  style={{
+                    width: Math.round(cellPx * 0.64),
+                    height: Math.round(cellPx * 0.64),
+                    borderRadius: "50%",
+                    background: AGENT_COLOR,
+                  }}
+                />
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* How learning is going */}
+        <div className="flex flex-col gap-3">
+          <Chart
+            title="How often it reaches the goal"
+            data={successData}
+            max={100}
+            format={(v) => `${Math.round(v)}%`}
+          />
+          <Chart
+            title="Steps taken per episode"
+            data={lengthData}
+            format={(v) => `${Math.round(v)}`}
+            reference={
+              info?.shortestPath
+                ? { value: info.shortestPath, label: "best" }
+                : undefined
+            }
+          />
+        </div>
       </div>
 
       {/* Numbers from the last finished episode */}
