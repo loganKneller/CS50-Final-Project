@@ -1,16 +1,8 @@
-# The venv is created with --system-site-packages, so it reuses the torch and
-# numpy already installed under ~/Library/Python/3.9. Recreate it with:
-#
-#   python3 -m venv --system-site-packages venv
-#   ./venv/bin/pip install -r requirements.txt
-#
-# If torch is ever missing, uncomment these to install it into the venv:
-# torch>=2.0
-# numpy>=1.24
+# These are the versions used by the existing Pyython 3.9 environment.
+numpy==2.0.2
+torch==2.8.0
+fastapi==0.128.8
+uvicorn==0.39.0
 
-# Added when the web server lands:
-# fastapi
-# uvicorn[standard]
-
-#For backend, while in backend foldre:
-#./venv/bin/uvicorn app:app --reload --reload-exclude 'test_*.py' --port 8000
+# WebSocket support for Uvicorn, and the server regression tests.
+websockets==15.0.1
