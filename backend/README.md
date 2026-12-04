@@ -89,3 +89,38 @@ agent.
 Files are read with `torch.load(..., weights_only=True)`. A `.pt` file is a
 Python pickle, and loading an untrusted one without that flag can run arbitrary
 code on the machine.
+
+## Running an agent on a maze it has never seen
+
+"load onto this maze" in the UI loads only the weights and leaves the maze on
+screen alone, so a trained agent can be dropped into a different one. It is
+refused unless the observation is the same shape, which means the same grid
+size and the same number of hunters.
+
+`transfer.py` measures how well that goes. It trains one agent, then drops it
+into mazes with some wall squares picked up and put down elsewhere:
+
+```sh
+./venv/bin/python transfer.py --size 10 --steps 60000 --trials 25
+```
+
+| walls moved | solved | timed out | avg steps | vs shortest |
+|---|---|---|---|---|
+| 0 | 100% | 0% | 18.0 | 1.00x |
+| 1 | 80% | 20% | 18.0 | 1.00x |
+| 2 | 68% | 32% | 18.0 | 1.00x |
+| 3 | 52% | 48% | 18.0 | 1.00x |
+| 5 | 36% | 64% | 18.0 | 1.00x |
+| 8 | 28% | 72% | 18.0 | 1.00x |
+
+The last two columns are the interesting part. Whenever the agent succeeds it
+takes **exactly** the 18 steps it always took, never 19 or 20. It is not
+coping with the new maze; it is replaying a memorised route. Either the route
+happens to still be clear, or a wall now sits across it and the agent walks
+into that wall until the episode times out. There is no adapting in between.
+
+That is the one-hot observation showing through: the network's input is a
+square number, so it learned "from square 34, go left" and has no concept of a
+wall at all. Generalising across mazes would need an observation that
+describes the surroundings - a local window of walls plus a direction to the
+goal - and training across many mazes rather than one.

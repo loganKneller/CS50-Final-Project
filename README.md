@@ -6,14 +6,14 @@ PyTorch agent learn to solve it.
 ## Layout
 
 ```
-frontend/   Next.js + React + Tailwind. The grid editor, controls and charts.
+frontend/   Next.js + React + Tailwind. The grid editor, controls and charts. (A lot of files in here are fluff from initiating a React project)
 backend/    Python + PyTorch. The grid world, the DQN agent, and a WebSocket
             server the frontend drives.
 ```
 
 ## Running it
 
-Two terminals.
+You need to open two terminals.
 
 ```sh
 cd backend

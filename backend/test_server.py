@@ -202,6 +202,62 @@ async def main():
         assert back["hunters"] == [[7,0],[0,7]], back["hunters"]
         print("TEST 7 hunters survived save/load: %s" % back["hunters"])
 
+    # ---- TEST 8: running an agent on a maze it never trained on ------------
+    HOME_WALLS = [[4, y] for y in range(0, 7)]
+    HOME = {"cmd":"configure","width":9,"height":9,"start":[0,0],"goal":[8,8],
+            "walls":HOME_WALLS,"seed":0,"epsilonDecaySteps":9000}
+    async with websockets.connect(URL, max_size=None) as ws:
+        await ws.send(json.dumps(HOME)); await ws.recv()
+        await ws.send(json.dumps({"cmd":"train","steps":18000}))
+        await drain_until(ws, lambda m: m["type"]=="status" and m["state"]=="idle", 60)
+        await ws.send(json.dumps({"cmd":"evaluate","stepsPerSec":500}))
+        home_run, _ = await drain_until(ws, lambda m: m["type"]=="evaluation", 30)
+        assert home_run["success"]
+        await ws.send(json.dumps({"cmd":"export"}))
+        saved, _ = await drain_until(ws, lambda m: m["type"]=="model", 30)
+
+    async with websockets.connect(URL, max_size=None) as ws:
+        # nothing drawn yet
+        await ws.send(json.dumps({"cmd":"import","data":saved["data"],"keepMaze":True}))
+        msg, _ = await drain_until(ws, lambda m: m["type"]=="error", 10)
+        print("TEST 8 no maze drawn: %s" % msg["message"])
+
+        # wrong size
+        await ws.send(json.dumps({"cmd":"configure","width":12,"height":12,
+                                  "start":[0,0],"goal":[11,11],"walls":[]}))
+        await ws.recv()
+        await ws.send(json.dumps({"cmd":"import","data":saved["data"],"keepMaze":True}))
+        msg, _ = await drain_until(ws, lambda m: m["type"]=="error", 10)
+        print("TEST 8 wrong size: %s" % msg["message"])
+
+        # the identical maze: the borrowed agent must behave exactly as before
+        await ws.send(json.dumps(HOME)); await ws.recv()
+        await ws.send(json.dumps({"cmd":"import","data":saved["data"],"keepMaze":True}))
+        same, _ = await drain_until(ws, lambda m: m["type"]=="transferred", 20)
+        assert same["difference"]["wallsAdded"] == 0
+        assert same["difference"]["wallsRemoved"] == 0
+        await ws.send(json.dumps({"cmd":"evaluate","stepsPerSec":500}))
+        again, _ = await drain_until(ws, lambda m: m["type"]=="evaluation", 30)
+        assert again["path"] == home_run["path"], "same maze gave a different route"
+        print("TEST 8 same maze, weights only: identical route (%d steps)" % again["steps"])
+
+        # one wall moved somewhere it blocks nothing
+        moved = [w for w in HOME_WALLS if w != [4, 0]] + [[7, 1]]
+        changed = dict(HOME); changed["walls"] = moved
+        await ws.send(json.dumps(changed)); await ws.recv()
+        await ws.send(json.dumps({"cmd":"import","data":saved["data"],"keepMaze":True}))
+        diff, _ = await drain_until(ws, lambda m: m["type"]=="transferred", 20)
+        d = diff["difference"]
+        assert (d["wallsAdded"], d["wallsRemoved"]) == (1, 1), d
+        await ws.send(json.dumps({"cmd":"evaluate","stepsPerSec":500}))
+        new_run, _ = await drain_until(ws, lambda m: m["type"]=="evaluation", 30)
+        print("TEST 8 one wall moved: %d added / %d removed, agent %s"
+              % (d["wallsAdded"], d["wallsRemoved"], new_run["outcome"]))
+
+        # the borrowed agent keeps its training, it isn't reset to random
+        assert diff["steps"] == 18000, diff["steps"]
+        print("TEST 8 borrowed agent kept its %d steps of training" % diff["steps"])
+
     print("\nall regression tests passed")
 
 asyncio.run(main())

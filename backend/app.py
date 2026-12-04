@@ -4,6 +4,7 @@ Run it with:
 
     ./venv/bin/uvicorn app:app --reload --port 8000
 
+    (while in CS50-Final-Project/backend, of course)
 Everything happens over a single WebSocket connection at /ws. The browser sends
 short commands ("configure", "train", "stop") and the server streams back
 frames and statistics. Keeping it to one connection means there's no session id
@@ -143,8 +144,38 @@ class Session:
             "data": base64.b64encode(raw).decode("ascii"),
         }
 
-    def import_model(self, encoded: str) -> Dict[str, Any]:
-        """Rebuild both the maze and the agent from an exported file."""
+    def _describe(self, env_payload: Dict[str, Any]) -> str:
+        """Human wording for the maze a save file was trained on."""
+        hunters = len(env_payload.get("hunters") or [])
+        return "{}x{} grid with {}".format(
+            env_payload.get("width"), env_payload.get("height"),
+            "no hunters" if hunters == 0
+            else "1 hunter" if hunters == 1
+            else "{} hunters".format(hunters))
+
+    def maze_difference(self, saved_env: Dict[str, Any]) -> Dict[str, Any]:
+        """How the maze on screen differs from the one the agent learned."""
+        assert self.trainer is not None
+        env = self.trainer.env
+        saved_walls = {tuple(c) for c in saved_env.get("walls") or []}
+        saved_hunters = sorted(tuple(c) for c in saved_env.get("hunters") or [])
+        return {
+            "wallsAdded": len(set(env.walls) - saved_walls),
+            "wallsRemoved": len(saved_walls - set(env.walls)),
+            "startMoved": tuple(saved_env["start"]) != env.start,
+            "goalMoved": tuple(saved_env["goal"]) != env.goal,
+            "huntersMoved": saved_hunters != sorted(env.hunter_start),
+        }
+
+    def import_model(self, encoded: str, keep_maze: bool = False) -> Dict[str, Any]:
+        """Load a saved agent.
+
+        Normally this rebuilds the maze from the file as well. With
+        `keep_maze` the maze on screen is left alone and only the weights are
+        loaded, which is how you drop a trained agent into a maze it has never
+        seen. That only works when the observation is the same shape, which
+        means the same grid size and the same answer to "are there hunters".
+        """
         try:
             raw = base64.b64decode(encoded or "", validate=True)
         except Exception:
@@ -164,15 +195,62 @@ class Session:
         if not isinstance(blob, dict) or blob.get("format") != SAVE_FORMAT:
             raise ValueError("that file isn\'t a Reinforcement Learning Playground agent")
 
-        info = self.configure(blob["env"])
+        saved_env = blob["env"]
+        saved_obs = int(blob["agent"]["n_obs"])
+
+        if keep_maze:
+            if self.trainer is None:
+                raise ValueError("draw a maze before loading an agent into it")
+
+            env = self.trainer.env
+            if saved_obs != env.n_obs:
+                raise ValueError(
+                    "this agent was trained on a {}, and the one on screen is a "
+                    "{} - an agent can only move to a maze of the same size "
+                    "with the same number of hunters".format(
+                        self._describe(saved_env), self._describe(self.env_payload())))
+
+            difference = self.maze_difference(saved_env)
+            self.trainer.agent.load_checkpoint(blob["agent"])
+            # Statistics from the old maze would be misleading here, so the
+            # episode counter restarts while the weights carry over.
+            self.trainer.episode = 0
+
+            info = {
+                "type": "transferred",
+                "steps": self.trainer.agent.steps,
+                "trainedOn": saved_env,
+                "difference": difference,
+            }
+            info.update({
+                k: v for k, v in self.configure_summary().items() if k != "type"
+            })
+            return info
+
+        info = self.configure(saved_env)
         self.trainer.agent.load_checkpoint(blob["agent"])
         self.trainer.episode = int(blob.get("episodes", 0))
 
         info["type"] = "imported"
-        info["walls"] = blob["env"].get("walls", [])
-        info["hunters"] = blob["env"].get("hunters", [])
+        info["walls"] = saved_env.get("walls", [])
+        info["hunters"] = saved_env.get("hunters", [])
         info["steps"] = self.trainer.agent.steps
         return info
+
+    def configure_summary(self) -> Dict[str, Any]:
+        """The same shape `configure` replies with, for the current maze."""
+        assert self.trainer is not None
+        env = self.trainer.env
+        return {
+            "type": "configured",
+            "width": env.width,
+            "height": env.height,
+            "start": list(env.start),
+            "goal": list(env.goal),
+            "hunters": [list(c) for c in env.hunter_start],
+            "shortestPath": env.shortest_path_length(),
+            "maxStepsPerEpisode": env.max_steps,
+        }
 
     def begin(self, steps_per_sec: Optional[float]) -> None:
         """Mark the session busy. Must happen BEFORE the task is created.
@@ -370,7 +448,8 @@ async def websocket_endpoint(sock: WebSocket) -> None:
                     await send(session.configure(msg))
 
                 elif cmd == "import":
-                    await send(session.import_model(msg.get("data", "")))
+                    await send(session.import_model(
+                        msg.get("data", ""), keep_maze=bool(msg.get("keepMaze"))))
 
                 elif cmd == "stop":
                     # The loop already said "idle" as it wound down; only

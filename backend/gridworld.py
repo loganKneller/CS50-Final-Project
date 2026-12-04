@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
-# The four actions, and what each one adds to (x, y).
+# the four actions, and what each one adds to (x, y).
 # y grows downward so that it matches the way the grid is drawn in the browser.
 UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3
 MOVES = [(0, -1), (0, 1), (-1, 0), (1, 0)]
@@ -23,16 +23,15 @@ Coord = Tuple[int, int]
 class GridWorld:
     """A maze with one start, one goal, blocking walls, and optional hunters.
 
-    The interface is the usual reinforcement learning one:
+    The interface is the usual reinnforcement learning one:
 
         obs = env.reset()
         obs, reward, done, truncated = env.step(action)
 
     `done` means the episode really ended - the agent either reached the goal
     or was caught. `truncated` means we gave up because the agent ran out of
-    time. The difference matters when the agent learns, so they're kept
-    separate. Read `env.outcome` ("goal", "caught" or None) to tell a win from
-    a loss, since `done` is True for both.
+    time (aka it went 512 steps without reaching the goal). The difference matters when the agent learns, so they're kept separate. Read `env.outcome` ("goal", "caught" or None) 
+    to tell a win from a loss, since `done` is True for both.
     """
 
     def __init__(
@@ -71,7 +70,7 @@ class GridWorld:
         self._dist_cache: Dict[Coord, List[int]] = {}
 
         # Reward settings. Reaching the goal is worth +goal_reward; every step
-        # costs a little so that shorter paths score higher.
+        # costs a little (subtracting from overall reward) so that shorter paths score higher.
         self.step_cost = step_cost
         self.bump_cost = bump_cost
         self.goal_reward = goal_reward
@@ -88,8 +87,10 @@ class GridWorld:
         self._validate()
         self.reset()
 
-    # ----------------------------------------------------------------- setup
+    # ----------------------------------------------------------------- setup! :)
 
+    # A bunch of error checking in validate, checking for various illegal
+    # positions. 
     def _validate(self) -> None:
         for name, cell in (("start", self.start), ("goal", self.goal)):
             if not self.in_bounds(cell):
@@ -116,7 +117,7 @@ class GridWorld:
     def is_blocked(self, cell: Coord) -> bool:
         return not self.in_bounds(cell) or cell in self.walls
 
-    # ------------------------------------------------------------ the agent
+    # ------------------------------------------------------------ the agent!
 
     def reset(self) -> np.ndarray:
         """Put everyone back at their starting squares and begin an episode."""
@@ -272,14 +273,15 @@ class GridWorld:
     def _manhattan(a: Coord, b: Coord) -> int:
         return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
-    # ------------------------------------------------------------- utilities
+    # ------------------------------------------------------------- utilities!
 
     def shortest_path_length(self) -> Optional[int]:
-        """Breadth-first search for the best possible score.
+        """BFS for the best possible score.
 
         Returns the number of steps on the shortest route from start to goal,
         or None if the goal can't be reached. Useful for two things: rejecting
-        impossible mazes, and judging how good the trained agent actually is.
+        impossible mazes, and judging how good the trained agent actually is. 
+        Displayed in the graph of # of steps the agent took for commparison
         """
         seen = {self.start}
         queue = deque([(self.start, 0)])

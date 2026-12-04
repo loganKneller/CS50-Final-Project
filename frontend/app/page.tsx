@@ -4,6 +4,24 @@ import { useEffect, useRef, useState } from "react";
 import { Chart } from "./Chart";
 import { fileToBase64, useRlSocket, type Imported } from "./useRlSocket";
 
+// Describe how the maze on screen differs from the one a loaded agent learned
+function describeTransfer(d: {
+  wallsAdded: number;
+  wallsRemoved: number;
+  startMoved: boolean;
+  goalMoved: boolean;
+  huntersMoved: boolean;
+}): string {
+  const bits: string[] = [];
+  if (d.wallsAdded) bits.push(`${d.wallsAdded} wall${d.wallsAdded > 1 ? "s" : ""} added`);
+  if (d.wallsRemoved)
+    bits.push(`${d.wallsRemoved} wall${d.wallsRemoved > 1 ? "s" : ""} removed`);
+  if (d.startMoved) bits.push("the start moved");
+  if (d.goalMoved) bits.push("the goal moved");
+  if (d.huntersMoved) bits.push("the hunters moved");
+  return bits.length ? bits.join(", ") : "the same maze it trained on";
+}
+
 // the grid can be resized; this is just where it starts
 const DEFAULT_SIZE = 16;
 const MIN_SIZE = 4;
@@ -75,8 +93,11 @@ export default function Home() {
   const [speed, setSpeed] = useState(10);
 
   // Everything that comes back from Python
-  const { state, agent, hunters, stats, history, progress, evaluation, info, notice, error, send } =
+  const { state, agent, hunters, stats, history, progress, evaluation, info, notice, transfer, error, send } =
     useRlSocket(applyImported);
+
+  // Which of the two load buttons opened the file picker
+  const loadMode = useRef<"replace" | "keep">("replace");
 
   // The hidden file picker behind the "load agent" button
   const fileInput = useRef<HTMLInputElement>(null);
@@ -387,11 +408,27 @@ export default function Home() {
           save agent
         </button>
         <button
-          onClick={() => fileInput.current?.click()}
+          onClick={() => {
+            loadMode.current = "replace";
+            fileInput.current?.click();
+          }}
           disabled={offline || busy}
           className="border px-3 py-1 disabled:opacity-40"
         >
           load agent
+        </button>
+        <button
+          onClick={() => {
+            loadMode.current = "keep";
+            // Make sure the server is holding the maze that's on screen
+            // before we drop someone else's agent into it.
+            ensureConfigured();
+            fileInput.current?.click();
+          }}
+          disabled={offline || busy}
+          className="border px-3 py-1 disabled:opacity-40"
+        >
+          load onto this maze
         </button>
         <input
           ref={fileInput}
@@ -402,13 +439,32 @@ export default function Home() {
             const file = e.target.files?.[0];
             // Clear it so picking the same file twice still fires onChange
             e.target.value = "";
-            if (file) send({ cmd: "import", data: await fileToBase64(file) });
+            if (!file) return;
+            send({
+              cmd: "import",
+              data: await fileToBase64(file),
+              keepMaze: loadMode.current === "keep",
+            });
           }}
         />
         <span className="text-sm" style={{ color: "#868e96" }}>
-          a saved file holds the maze as well as the weights
+          &quot;load agent&quot; brings its maze along; &quot;onto this maze&quot; keeps yours
         </span>
       </div>
+
+      {/* A borrowed agent is worth flagging - what you're watching is a
+          memorised route being replayed somewhere it was never learned */}
+      {transfer && !stale && (
+        <div
+          className="my-3 border px-3 py-2 text-sm"
+          style={{ borderColor: "#862e9c", background: "#f8f0fc" }}
+        >
+          running a <b>borrowed agent</b>: {transfer.steps.toLocaleString()} steps
+          of training on a different maze ({describeTransfer(transfer.difference)}).
+          It has memorised a route rather than learned to see walls, so expect it
+          to either walk the old route perfectly or get stuck against something new.
+        </div>
+      )}
 
       {/* Progress bar, only while fast-forwarding */}
       {progress && progress.total > 1 && (

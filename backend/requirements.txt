@@ -11,3 +11,6 @@
 # Added when the web server lands:
 # fastapi
 # uvicorn[standard]
+
+#For backend, while in backend foldre:
+#./venv/bin/uvicorn app:app --reload --reload-exclude 'test_*.py' --port 8000

@@ -52,6 +52,19 @@ export type Evaluation = {
   actions: string[];
 };
 
+/** The result of dropping a saved agent into a maze it never trained on. */
+export type Transfer = {
+  steps: number;
+  trainedOn: { width: number; height: number; walls: number[][]; hunters: number[][] };
+  difference: {
+    wallsAdded: number;
+    wallsRemoved: number;
+    startMoved: boolean;
+    goalMoved: boolean;
+    huntersMoved: boolean;
+  };
+};
+
 export type ServerState = "disconnected" | "idle" | "training" | "evaluating";
 
 /** A loaded save file: the maze AND the agent that learned it. */
@@ -108,6 +121,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
   const [info, setInfo] = useState<Configured | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [transfer, setTransfer] = useState<Transfer | null>(null);
 
   const ws = useRef<WebSocket | null>(null);
 
@@ -160,7 +174,28 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
             `saved ${msg.filename} (${Math.round(msg.bytes / 1024)} KB)`
           );
           break;
+        case "transferred":
+          // The maze on screen is deliberately left alone here - only the
+          // weights moved - so this does NOT call the import handler.
+          setInfo(msg);
+          setStats(null);
+          setHistory([]);
+          setEvaluation(null);
+          setProgress(null);
+          setAgent(msg.start);
+          setHunters(msg.hunters ?? []);
+          setError(null);
+          setTransfer({
+            steps: msg.steps,
+            trainedOn: msg.trainedOn,
+            difference: msg.difference,
+          });
+          setNotice(
+            `loaded an agent with ${msg.steps.toLocaleString()} steps of training on another maze`
+          );
+          break;
         case "imported":
+          setTransfer(null);
           setInfo(msg);
           setStats(null);
           setHistory([]);
@@ -174,6 +209,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
           break;
         case "configured":
           // A new maze means a new, untrained agent: clear the old numbers.
+          setTransfer(null);
           setInfo(msg);
           setStats(null);
           setHistory([]);
@@ -214,6 +250,7 @@ export function useRlSocket(onImported?: (loaded: Imported) => void) {
     evaluation,
     info,
     notice,
+    transfer,
     error,
     send,
   };
