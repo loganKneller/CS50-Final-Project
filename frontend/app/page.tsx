@@ -5,6 +5,7 @@ import { Chart } from "./Chart";
 import { fileToBase64, useRlSocket, type Imported } from "./useRlSocket";
 
 // Describe how the maze on screen differs from the one a loaded agent learned
+// This function was written by Claude Code.
 function describeTransfer(d: {
   wallsAdded: number;
   wallsRemoved: number;
@@ -83,6 +84,8 @@ export default function Home() {
 
   // The grid itself is an array of length size * size
   // For indexing: Cell (x, y) lives at index y * size + x, since this is a 1d representation of a matrix
+
+  //Lines 89-147 were primarily written by Claude Code as it was redesigning my UI implementation.
   const [cells, setCells] = useState<Cell[]>(() => makeGrid(DEFAULT_SIZE));
 
   // Tool that the user is "painting" with

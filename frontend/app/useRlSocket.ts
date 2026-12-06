@@ -1,5 +1,6 @@
 "use client";
 
+// Much of the export types and functions (excluding the use states) were written by Claude Code. 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const SERVER = process.env.NEXT_PUBLIC_RL_SERVER ?? "ws://localhost:8000/ws";
