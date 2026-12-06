@@ -1,7 +1,6 @@
 # Backend
 
-The reinforcement learning half of the project. No web server yet - everything
-here runs from the command line.
+The reinforcement learning half of the project.
 
 ## Files
 

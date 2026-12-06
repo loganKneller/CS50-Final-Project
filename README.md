@@ -4,7 +4,7 @@ By Logan Kneller
 
 Video link: https://youtu.be/5pe8MkSHWU8
 
-Reinforcement Learning Playground lets you draw a maze in yourgibrowser and
+Reinforcement Learning Playground lets you draw a maze in your browser and
 watch an agent learn to navigate it. You can add walls and "hunters", train an
 agent, and see how often it reaches the goal. It's meant for anyone curious
 about reinforcement learning who wants to experiment with a small environment
