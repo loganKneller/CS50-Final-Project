@@ -37,10 +37,10 @@ class QNetwork(nn.Module):
 
 
 class ReplayBuffer:
-    """Remembers past transitions so each one can be learned from many times.
+    """This remembers past transitions so each one can be learned from,many times.
 
-    Learning from consecutive steps directly doesn't work well - they're too
-    similar to each other. Storing them and training on random mixes from the
+    Learning from consecutive steps directly doesn't work very well - they're too
+    similar to each other. So, storing them and training on random mixes from the
     past is one of the two tricks that made DQN work.
     """
 
@@ -49,6 +49,7 @@ class ReplayBuffer:
             maxlen=capacity
         )
 
+    # push was written by Claude Code.
     def push(self, obs, action, reward, next_obs, done) -> None:
         self.buf.append((obs, action, reward, next_obs, done))
 
@@ -66,7 +67,7 @@ class ReplayBuffer:
     def __len__(self) -> int:
         return len(self.buf)
 
-
+# DQNAgent was written in part by Claude Code. The default values (i.e, number of hidden values) were suggested by it as well.
 class DQNAgent:
     def __init__(
         self,
@@ -117,11 +118,11 @@ class DQNAgent:
 
     @property
     def epsilon(self) -> float:
-        """How often to move at random instead of using the network.
+        """This describes how often to move at random instead of using the network. Look up "epsilon greedy policy reinforcement learning" if you'd like to learn more!
 
         Starts near 1.0 (all random, since an untrained network's opinion is
         worthless) and decays to a small floor, so the agent keeps trying the
-        occasional new thing instead of locking into the first route it finds.
+        occasional new thing instead of locking into the first route it finds. Simply put, it explores new possibilities much more often at the start, but starts relying more on its own judgement as the simulation progesses!
         """
         frac = min(1.0, self.steps / max(1, self.eps_decay_steps))
         return self.eps_start + frac * (self.eps_end - self.eps_start)
@@ -140,7 +141,7 @@ class DQNAgent:
     # ----------------------------------------------------------- learning
 
     def learn(self) -> Optional[float]:
-        """One gradient step. Returns the loss, or None if we skipped."""
+        """One gradient step. Returns the loss, or None (if we skipped)."""
         self.steps += 1
 
         if len(self.buffer) < max(self.warmup, self.batch_size):
@@ -164,6 +165,7 @@ class DQNAgent:
 
         # Huber loss rather than plain squared error: it cares less about rare
         # huge mistakes, which keeps early training from blowing up.
+        # Claude Code recommended using Huber Loss: I was originally going to 
         loss = F.smooth_l1_loss(predicted, wanted)
 
         self.opt.zero_grad()

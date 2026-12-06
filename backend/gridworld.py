@@ -196,6 +196,7 @@ class GridWorld:
         truncated = self.t >= self.max_steps
         return self.observe(), reward, False, truncated
 
+# All of the following functions were generated primarily by Claude Code.
     def _move_hunters(self) -> None:
         """Each hunter steps toward the agent, or at random now and then.
 
