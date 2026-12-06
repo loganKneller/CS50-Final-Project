@@ -96,13 +96,6 @@ screen alone, so a trained agent can be dropped into a different one. It is
 refused unless the observation is the same shape, which means the same grid
 size and the same number of hunters.
 
-`transfer.py` measures how well that goes. It trains one agent, then drops it
-into mazes with some wall squares picked up and put down elsewhere:
-
-```sh
-./venv/bin/python transfer.py --size 10 --steps 60000 --trials 25
-```
-
 | walls moved | solved | timed out | avg steps | vs shortest |
 |---|---|---|---|---|
 | 0 | 100% | 0% | 18.0 | 1.00x |
